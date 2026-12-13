@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">FlowState</string>
+    <string name="accessibility_description">FlowState memakai layanan ini untuk mendeteksi aplikasi yang sedang dibuka (pemicu Gaming/Video Mode), mensimulasikan ketukan/swipe yang Anda definisikan, dan mengunci layar. Tidak ada isi layar yang dibaca atau dikirim.</string>
+    <string name="admin_description">Dibutuhkan untuk mengunci layar seketika (Theft Guard).</string>
+    <string name="widget_single_label">FlowState · 1 Tombol</string>
+    <string name="widget_grid_label">FlowState · Quick Grid</string>
+    <string name="widget_dashboard_label">FlowState · Dashboard</string>
+    <string name="widget_single_description">Satu ketukan untuk rutinitas favorit</string>
+    <string name="widget_grid_description">Empat rutinitas manual dalam grid</string>
+    <string name="widget_dashboard_description">Status rutinitas aktif + 4 pemicu cepat</string>
+</resources>
