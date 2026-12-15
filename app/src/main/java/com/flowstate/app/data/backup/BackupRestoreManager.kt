@@ -12,6 +12,7 @@ import com.flowstate.app.domain.model.ActionSpec
 import com.flowstate.app.domain.model.Block
 import com.flowstate.app.domain.model.ConditionNode
 import com.flowstate.app.domain.model.Rule
+import com.flowstate.app.simple.isSimple
 import com.flowstate.app.domain.model.RuleMode
 import com.flowstate.app.domain.model.leaves
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -97,7 +98,8 @@ class BackupRestoreManager @Inject constructor(
 
     suspend fun export(uri: Uri): BackupResult<Int> = withContext(Dispatchers.IO) {
         try {
-            val rules = database.ruleDao().getAll().map { it.toDomain().toBackup() }
+            // Main-screen switches live in settings, not in the backup of the user's own rules.
+            val rules = database.ruleDao().getAll().map { it.toDomain() }.filterNot { it.isSimple }.map { it.toBackup() }
             val variables = database.variableDao().getAll().map { VariableBackup(it.name, it.value) }
             val file = BackupFile(
                 schemaVersion = CURRENT_SCHEMA_VERSION,

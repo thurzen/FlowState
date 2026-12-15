@@ -149,11 +149,11 @@ class NotificationHelper @Inject constructor(@ApplicationContext private val con
     fun createChannels() {
         context.getSystemService(NotificationManager::class.java).createNotificationChannels(
             listOf(
-                NotificationChannel(CH_ENGINE, "Mesin aturan", NotificationManager.IMPORTANCE_MIN)
+                NotificationChannel(CH_ENGINE, "FlowState berjalan", NotificationManager.IMPORTANCE_MIN)
                     .apply { setShowBadge(false) },
-                NotificationChannel(CH_ALERTS, "Peringatan rutinitas", NotificationManager.IMPORTANCE_HIGH)
+                NotificationChannel(CH_ALERTS, "Pengingat", NotificationManager.IMPORTANCE_HIGH)
                     .apply { enableVibration(true) },
-                NotificationChannel(CH_ACTION, "Butuh tindakan", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(CH_ACTION, "Butuh izinmu", NotificationManager.IMPORTANCE_DEFAULT),
             )
         )
     }
@@ -161,8 +161,8 @@ class NotificationHelper @Inject constructor(@ApplicationContext private val con
     fun engineNotification(activeNames: List<String>): Notification =
         NotificationCompat.Builder(context, CH_ENGINE)
             .setSmallIcon(R.drawable.ic_stat_flow)
-            .setContentTitle(if (activeNames.isEmpty()) "FlowState siaga" else "${activeNames.size} rutinitas aktif")
-            .setContentText(if (activeNames.isEmpty()) "Memantau pemicu" else activeNames.joinToString(" · "))
+            .setContentTitle(if (activeNames.isEmpty()) "FlowState berjalan" else "Sedang aktif")
+            .setContentText(if (activeNames.isEmpty()) "Saklar yang menyala bekerja sendiri" else activeNames.joinToString(" · "))
             .setOngoing(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)

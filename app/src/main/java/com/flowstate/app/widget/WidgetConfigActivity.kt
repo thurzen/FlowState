@@ -58,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.flowstate.app.data.repo.RuleRepository
 import com.flowstate.app.domain.model.Rule
+import com.flowstate.app.simple.isSimple
 import com.flowstate.app.ui.catalog.describe
 import com.flowstate.app.ui.components.SectionLabel
 import com.flowstate.app.ui.components.SettingRow
@@ -98,7 +99,7 @@ class WidgetConfigActivity : ComponentActivity() {
             FlowTheme(dynamicColor = false) {
                 // null = still loading; manual routines first because they suit one-tap tiles best.
                 val rules by remember {
-                    ruleRepository.observeAll().map { list -> list.sortedWith(compareByDescending<Rule> { it.isManual }.thenBy { it.name }) }
+                    ruleRepository.observeAll().map { list -> list.filterNot { it.isSimple }.sortedWith(compareByDescending<Rule> { it.isManual }.thenBy { it.name }) }
                 }.collectAsStateWithLifecycle(initialValue = null)
                 var initial by remember { mutableStateOf<WidgetConfig?>(null) }
                 LaunchedEffect(Unit) { initial = loadConfig(appWidgetId) }

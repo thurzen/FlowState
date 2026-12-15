@@ -19,6 +19,7 @@ import android.content.res.Configuration
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.ConnectivityManager
@@ -30,6 +31,7 @@ import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
@@ -48,6 +50,7 @@ import com.flowstate.app.engine.DeviceStateRepository
 import com.flowstate.app.engine.RuleEngine
 import com.flowstate.app.permissions.FlowPermission
 import com.flowstate.app.permissions.PermissionManager
+import com.flowstate.app.simple.SimpleRules
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -112,6 +115,18 @@ class RuleEngineService : Service() {
         else WifiCallback()
     }
 
+    /** Sees wired, USB and Bluetooth earphones alike, without needing the Bluetooth permission. */
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            scope.launch {
+                delay(1_500) // sound is routed to the new device a moment after it appears
+                stateRepo.update { it.copy(headsetConnected = isHeadsetConnected()) }
+            }
+        }
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) =
+            stateRepo.update { it.copy(headsetConnected = isHeadsetConnected()) }
+    }
+
     /** Implements every method: on API 29 the non-location callbacks are still abstract. */
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) =
@@ -134,6 +149,7 @@ class RuleEngineService : Service() {
         seedInitialState()
         registerSystemReceiver()
         registerWifiCallback()
+        audioManager.registerAudioDeviceCallback(audioDeviceCallback, Handler(Looper.getMainLooper()))
         seedBluetooth()
         engine.start()
 
@@ -146,7 +162,7 @@ class RuleEngineService : Service() {
                 updateUsagePolling(leaves.any { it is TriggerSpec.AppForeground })
                 refreshCalendar()
                 scheduleNextBoundary()
-                notifier.updateEngine(all.filter { it.isActive && it.enabled }.map { it.name })
+                notifier.updateEngine(all.filter { it.isActive && it.enabled && it.templateId != SimpleRules.FIND_QUIET }.map { it.name })
             }
         }
     }
@@ -181,6 +197,7 @@ class RuleEngineService : Service() {
         engine.stop()
         runCatching { unregisterReceiver(systemReceiver) }
         intentReceiver?.let { runCatching { unregisterReceiver(it) } }
+        audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         if (wifiCallbackRegistered) runCatching { connectivity.unregisterNetworkCallback(wifiCallback) }
         if (locationListening) locationManager.removeUpdates(locationListener)
         scope.cancel()
@@ -211,7 +228,6 @@ class RuleEngineService : Service() {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(Intent.ACTION_TIME_TICK)
-            addAction(AudioManager.ACTION_HEADSET_PLUG)
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
         }
@@ -252,7 +268,6 @@ class RuleEngineService : Service() {
                 scope.launch { refreshCalendar() }
                 updateUsagePolling(rules.any { r -> r.enabled && r.condition.leaves().any { it is TriggerSpec.AppForeground } })
             }
-            AudioManager.ACTION_HEADSET_PLUG -> stateRepo.update { it.copy(headsetConnected = isHeadsetConnected()) }
             BluetoothDevice.ACTION_ACL_CONNECTED -> {
                 val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
                 val name = deviceName(device)
@@ -286,7 +301,7 @@ class RuleEngineService : Service() {
             it.type in setOf(
                 AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
                 AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_USB_HEADSET,
-            )
+            ) || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
         }
 
     /* ───────────── Wi-Fi ───────────── */

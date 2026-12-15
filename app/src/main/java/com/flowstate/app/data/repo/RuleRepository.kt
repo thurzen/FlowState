@@ -8,6 +8,7 @@ import com.flowstate.app.domain.model.ConditionNode
 import com.flowstate.app.domain.model.FlowJson
 import com.flowstate.app.domain.model.Rule
 import com.flowstate.app.domain.model.RuleMode
+import com.flowstate.app.simple.SimpleRules
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.decodeFromString
@@ -20,7 +21,8 @@ class RuleRepository @Inject constructor(private val dao: RuleDao) {
 
     fun observeAll(): Flow<List<Rule>> = dao.observeAll().map { list -> list.map { it.toDomain() } }
     fun observeByIds(ids: List<Long>): Flow<List<Rule>> = dao.observeByIds(ids).map { list -> list.map { it.toDomain() } }
-    fun observeActive(): Flow<List<Rule>> = dao.observeActive().map { list -> list.map { it.toDomain() } }
+    /** Leaves out the background half of a switch, which is active all day. */
+    fun observeActive(): Flow<List<Rule>> = dao.observeActive().map { list -> list.map { it.toDomain() }.filterNot { it.templateId == SimpleRules.FIND_QUIET } }
     fun observeInstalledTemplateIds(): Flow<Set<String>> = dao.observeTemplateIds().map { it.toSet() }
 
     suspend fun getAll(): List<Rule> = dao.getAll().map { it.toDomain() }

@@ -126,7 +126,12 @@ sealed interface ActionSpec {
     @Serializable @SerialName("ringer") data class SetRinger(val mode: RingerMode) : ActionSpec
     @Serializable @SerialName("volume") data class SetVolume(val stream: AudioStream, val percent: Int) : ActionSpec
     /** level: 1..255, ignored when [auto] is true. */
-    @Serializable @SerialName("brightness") data class SetBrightness(val level: Int, val auto: Boolean = false) : ActionSpec
+    @Serializable @SerialName("brightness") data class SetBrightness(
+        val level: Int,
+        val auto: Boolean = false,
+        /** Leave the screen alone when it is already darker than [level]. */
+        val onlyDim: Boolean = false,
+    ) : ActionSpec
     @Serializable @SerialName("auto_sync") data class SetAutoSync(val enabled: Boolean) : ActionSpec
     @Serializable @SerialName("call_filter") data class SetCallFilter(val mode: CallFilterMode) : ActionSpec
     @Serializable @SerialName("private_dns") data class SetPrivateDns(val mode: PrivateDnsMode, val hostname: String = "") : ActionSpec

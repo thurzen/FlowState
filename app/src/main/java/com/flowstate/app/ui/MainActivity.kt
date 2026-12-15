@@ -20,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -33,6 +32,7 @@ import com.flowstate.app.ui.builder.RuleBuilderScreen
 import com.flowstate.app.ui.builder.RuleBuilderViewModel
 import com.flowstate.app.ui.home.HomeScreen
 import com.flowstate.app.ui.setup.SetupScreen
+import com.flowstate.app.ui.simple.SimpleScreen
 import com.flowstate.app.ui.templates.TemplatesScreen
 import com.flowstate.app.ui.theme.FlowTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -58,10 +58,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private const val SIMPLE_ROUTE = "simple"
+
+/** The expert area, reached from "Untuk ahli" on the main screen. */
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     HOME("home", "Rutinitas", Icons.Default.Home),
     TEMPLATES("templates", "Template", Icons.AutoMirrored.Filled.List),
-    SETUP("setup", "Setup", Icons.Default.Settings),
+    SETUP("setup", "Izin", Icons.Default.Settings),
 }
 
 private const val BUILDER_ROUTE = "builder?${RuleBuilderViewModel.ARG_RULE_ID}={${RuleBuilderViewModel.ARG_RULE_ID}}&${RuleBuilderViewModel.ARG_MODE}={${RuleBuilderViewModel.ARG_MODE}}"
@@ -74,7 +77,7 @@ private fun FlowStateNavHost() {
     val showBar = Tab.entries.any { it.route == route }
 
     fun openTab(tab: Tab) = nav.navigate(tab.route) {
-        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+        popUpTo(Tab.HOME.route) { saveState = true }
         launchSingleTop = true
         restoreState = true
     }
@@ -100,9 +103,13 @@ private fun FlowStateNavHost() {
             }
         },
     ) { padding ->
-        NavHost(nav, startDestination = Tab.HOME.route) {
+        NavHost(nav, startDestination = SIMPLE_ROUTE) {
+            composable(SIMPLE_ROUTE) {
+                SimpleScreen(onOpenExpert = { nav.navigate(Tab.HOME.route) { launchSingleTop = true } }, contentPadding = padding)
+            }
             composable(Tab.HOME.route) {
                 HomeScreen(
+                    onBack = { nav.popBackStack(SIMPLE_ROUTE, inclusive = false) },
                     onCreateRule = { mode -> nav.navigate("builder?${RuleBuilderViewModel.ARG_RULE_ID}=0&${RuleBuilderViewModel.ARG_MODE}=${mode.name}") },
                     onEditRule = { rule -> nav.navigate("builder?${RuleBuilderViewModel.ARG_RULE_ID}=${rule.id}&${RuleBuilderViewModel.ARG_MODE}=${rule.mode.name}") },
                     onOpenTemplates = { openTab(Tab.TEMPLATES) },

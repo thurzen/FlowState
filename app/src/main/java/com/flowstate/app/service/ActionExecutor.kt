@@ -93,7 +93,7 @@ class ActionExecutor @Inject constructor(
             is ActionSpec.ForceStopApps -> forceStop(action.packages.map { variables.interpolate(it, scope) })
             is ActionSpec.SetRinger -> setRinger(action.mode)
             is ActionSpec.SetVolume -> setVolume(action.stream, action.percent)
-            is ActionSpec.SetBrightness -> setBrightness(action.level, action.auto)
+            is ActionSpec.SetBrightness -> setBrightness(action.level, action.auto, action.onlyDim)
             is ActionSpec.SetAutoSync -> {
                 ContentResolver.setMasterSyncAutomatically(action.enabled)
                 ActionResult.Success("Auto-sync ${onOff(action.enabled)}")
@@ -177,16 +177,6 @@ class ActionExecutor @Inject constructor(
     }
 
     /* ───────────── Auto-Revert support ───────────── */
-
-    /** Identifies the setting an action touches, so only its first (original) value is captured. */
-    fun revertKey(action: ActionSpec): String? = when (action) {
-        is ActionSpec.SetVolume -> "volume:${action.stream}"
-        is ActionSpec.SetWifi, is ActionSpec.SetBluetooth, is ActionSpec.SetMobileData, is ActionSpec.SetLocation,
-        is ActionSpec.SetAirplaneMode, is ActionSpec.SetDoNotDisturb,
-        is ActionSpec.SetRinger, is ActionSpec.SetBrightness, is ActionSpec.SetAutoSync, is ActionSpec.SetCallFilter,
-        is ActionSpec.SetPrivateDns -> action::class.java.simpleName
-        else -> null
-    }
 
     /** Reads the current value and returns the action that restores it. */
     @SuppressLint("MissingPermission")
@@ -398,13 +388,16 @@ class ActionExecutor @Inject constructor(
         return ActionResult.Success("Volume $stream $percent%")
     }
 
-    private fun setBrightness(level: Int, auto: Boolean): ActionResult {
+    private fun setBrightness(level: Int, auto: Boolean, onlyDim: Boolean): ActionResult {
         if (!Settings.System.canWrite(context)) {
             notifier.actionRequired(
                 "Ubah setelan sistem", "Izinkan FlowState mengatur kecerahan.",
                 Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")),
             )
             return ActionResult.NeedsUser("Butuh izin Modify System Settings")
+        }
+        if (onlyDim && Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS, 255) <= level) {
+            return ActionResult.Success("Layar sudah redup")
         }
         Settings.System.putInt(
             resolver, Settings.System.SCREEN_BRIGHTNESS_MODE,

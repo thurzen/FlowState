@@ -18,6 +18,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -131,15 +132,12 @@ class RuleEngine @Inject constructor(
     }
 
     private suspend fun evaluateStates(state: DeviceState) = mutex.withLock {
-        for (rule in knownRules.values) {
-            if (!rule.enabled || rule.isManual || rule.isEventDriven) continue
-            val matches = ConditionEvaluator.evaluate(rule.condition, state, null)
-            val active = rule.id in activeIds
-            when {
-                matches && !active -> enterLocked(rule, "Konteks terpenuhi")
-                !matches && active -> exitLocked(rule, "Konteks berakhir")
-            }
-        }
+        val (matching, ended) = knownRules.values
+            .filter { it.enabled && !it.isManual && !it.isEventDriven }
+            .partition { ConditionEvaluator.evaluate(it.condition, state, null) }
+        // Exits first: a rule that starts now must capture the settings the ending rules left behind.
+        ended.filter { it.id in activeIds }.forEach { exitLocked(it, "Konteks berakhir") }
+        matching.filter { it.id !in activeIds }.sortedBy { it.id }.forEach { enterLocked(it, "Konteks terpenuhi") }
     }
 
     private fun onEvent(event: DeviceEvent) {
@@ -167,9 +165,9 @@ class RuleEngine @Inject constructor(
         ruleRepository.setActive(rule.id, true)
         // Explicit exit actions replace the snapshot, so nothing needs to be captured then.
         val recorder = autoRevert.recorderFor(rule)
-        val pendingExit = exitJobs.remove(rule.id)
+        val pendingExits = exitJobs.values.toList()
         entryJobs[rule.id] = scope.launch {
-            pendingExit?.join() // never let a revert of the previous cycle overwrite this cycle
+            pendingExits.joinAll() // never let an earlier revert overwrite this cycle
             val outcome = interpreter.run(rule.entryBlocks(), ExecutionContext(rule, recorder = recorder))
             logs.log(rule, LogPhase.ENTER, outcome.success, "$reason · ${outcome.summary}")
         }
@@ -181,7 +179,10 @@ class RuleEngine @Inject constructor(
         entryJobs.remove(rule.id)?.cancelAndJoin()
         if (persist) ruleRepository.setActive(rule.id, false)
 
+        // One at a time, so overlapping rules hand their captured values over in order.
+        val pendingExits = exitJobs.values.toList()
         exitJobs[rule.id] = scope.launch {
+            pendingExits.joinAll()
             val ctx = ExecutionContext(rule)
             val outcome = when {
                 rule.exitActions.isNotEmpty() -> interpreter.run(rule.exitActions.map { Block.Run(it) }, ctx)

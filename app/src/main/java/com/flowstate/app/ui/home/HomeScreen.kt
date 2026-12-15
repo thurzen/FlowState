@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
@@ -78,6 +79,7 @@ import com.flowstate.app.domain.model.Rule
 import com.flowstate.app.domain.model.RuleMode
 import com.flowstate.app.engine.RuleEngine
 import com.flowstate.app.service.RuleEngineService
+import com.flowstate.app.simple.isSimple
 import com.flowstate.app.system.ShizukuManager
 import com.flowstate.app.system.ShizukuState
 import com.flowstate.app.ui.catalog.describe
@@ -117,7 +119,7 @@ class HomeViewModel @Inject constructor(
     val mode: StateFlow<RuleMode> = settings.mode.stateIn(viewModelScope, SharingStarted.Eagerly, RuleMode.BASIC)
 
     /** null = still loading from Room. */
-    val visibleRules: StateFlow<List<Rule>?> = combine(rules.observeAll(), settings.mode) { list, m -> list.filter { it.mode == m } }
+    val visibleRules: StateFlow<List<Rule>?> = combine(rules.observeAll(), settings.mode) { list, m -> list.filter { it.mode == m && !it.isSimple } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val recentLogs: StateFlow<List<ExecutionLogEntity>> = logs.observeRecent(15)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -157,7 +159,7 @@ class HomeViewModel @Inject constructor(
 
     fun readForImport(uri: Uri) = runBusy {
         when (val result = backup.read(uri)) {
-            is BackupResult.Ok -> _pendingImport.value = PendingImport(result.value, rules.getAll().size)
+            is BackupResult.Ok -> _pendingImport.value = PendingImport(result.value, rules.getAll().count { !it.isSimple })
             is BackupResult.Error -> _messages.emit(result.message)
         }
     }
@@ -187,6 +189,7 @@ class HomeViewModel @Inject constructor(
 
 @Composable
 fun HomeScreen(
+    onBack: () -> Unit,
     onCreateRule: (RuleMode) -> Unit,
     onEditRule: (Rule) -> Unit,
     onOpenTemplates: () -> Unit,
@@ -238,6 +241,7 @@ fun HomeScreen(
             ) {
                 item {
                     Header(
+                        onBack = onBack,
                         running = running,
                         onStartEngine = vm::startEngine,
                         onExport = { exportLauncher.launch(vm.backupFileName()) },
@@ -289,11 +293,14 @@ fun HomeScreen(
 }
 
 @Composable
-private fun Header(running: Boolean, onStartEngine: () -> Unit, onExport: () -> Unit, onImport: () -> Unit, busy: Boolean) {
+private fun Header(onBack: () -> Unit, running: Boolean, onStartEngine: () -> Unit, onExport: () -> Unit, onImport: () -> Unit, busy: Boolean) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali ke layar utama")
+        }
         Column(Modifier.weight(1f)) {
-            Text("FlowState", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Text("Untuk ahli", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             Text("Rutinitas", style = MaterialTheme.typography.headlineMedium)
         }
         if (running) {

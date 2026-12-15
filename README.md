@@ -1,6 +1,18 @@
 # FlowState
 
-Android automation in Kotlin + Jetpack Compose. Basic Mode (one trigger, then a list of actions, with Auto-Revert) and Advanced Mode (AND/OR/NOT contexts, IF/ELSE IF/ELSE, FOR/WHILE, variables, HTTP, intents, shell), a one-tap template checklist, rootless system control through Shizuku, JSON backup/restore, and Glance home-screen widgets that run routines without opening the app.
+A phone that looks after itself. The main screen is a short list of switches in plain language: flip one, answer at most one question, done. No Shizuku, no root, no rules to write.
+
+| Switch | What it does |
+|---|---|
+| Bunyikan HP kalau lama tidak dipegang | Silent while in use, loud after 5, 10 or 30 minutes locked, so a misplaced phone can be called |
+| Senyap saat tidur | Silent during sleep hours, alarms still ring, sound returns in the morning |
+| Redupkan layar saat baterai hampir habis | Dims the screen below 15, 20 or 30%, undone when charging |
+| Ingatkan cabut charger | Notification and vibration at 80, 90 or 100% |
+| Volume aman saat pakai earphone | Sets a safe media volume when earphones connect |
+
+Each switch asks for its permissions only when it is turned on. Turning it off gives back the settings you had before.
+
+**Untuk ahli** (bottom of the main screen) holds the full engine: Basic Mode (one trigger, then a list of actions, with Auto-Revert), Advanced Mode (AND/OR/NOT contexts, IF/ELSE IF/ELSE, FOR/WHILE, variables, HTTP, intents, shell), 15 templates, system control through Shizuku, JSON backup/restore, and Glance home-screen widgets. Built with Kotlin and Jetpack Compose.
 
 ## Build
 
@@ -8,19 +20,17 @@ Android automation in Kotlin + Jetpack Compose. Basic Mode (one trigger, then a 
 - Gradle 8.10.2 via the included wrapper: `./gradlew assembleDebug` (Windows: `gradlew.bat assembleDebug`)
 - compileSdk / targetSdk 35, minSdk 29
 
-## First run
+## Expert area
 
-1. Open FlowState. The engine (foreground service) starts on its own.
-2. **Setup** tab: grant Notifications, "Ignore battery optimization" and "Exact alarms" first. They keep the engine alive in Doze.
-3. Grant the rest only for the features you use. Each card says what it unlocks.
+Open **Untuk ahli**, then the **Izin** tab, and grant only what your own rules use. Each card says what it unlocks.
 
-### Shizuku (recommended, no root)
+### Shizuku (no root)
 
 Mobile data, airplane mode, GPS, Private DNS, Wi-Fi/Bluetooth on Android 13+, and force-stop are blocked for normal apps. FlowState runs them through Shizuku:
 
 1. Install Shizuku from the Play Store.
 2. Start it with Wireless debugging (Android 11+) as the Shizuku app explains. Repeat after every reboot, unless the device is rooted.
-3. In FlowState, tap **Beri izin Shizuku** on the home banner.
+3. In FlowState, tap **Beri izin Shizuku** on the banner under **Untuk ahli**.
 
 Without Shizuku or root, those actions post a notification that opens the right settings panel in one tap.
 
@@ -32,7 +42,7 @@ adb shell pm grant com.flowstate.app android.permission.WRITE_SECURE_SETTINGS
 
 ## Backup and restore
 
-Home screen, menu (three dots): **Ekspor aturan ke JSON** / **Impor aturan dari JSON**. Files go through the system file picker, so Google Drive and other document providers work without storage permission. Import validates the file first, then offers **Gabungkan** (skip exact duplicates) or **Timpa semua** (current rules are reverted and deleted).
+**Untuk ahli**, menu (three dots): **Ekspor aturan ke JSON** / **Impor aturan dari JSON**. Files go through the system file picker, so Google Drive and other document providers work without storage permission. Import validates the file first, then offers **Gabungkan** (skip exact duplicates) or **Timpa semua** (current rules are reverted and deleted).
 
 ## Layout
 
@@ -45,5 +55,6 @@ Home screen, menu (three dots): **Ekspor aturan ke JSON** / **Impor aturan dari 
 | `service` | `RuleEngineService`, `ActionExecutor`, accessibility, notification listener, call screening, receivers |
 | `system` | `ShizukuManager` + `ShellUserService` (AIDL) |
 | `templates` | `SmartTemplatesRepository`, 15 templates |
+| `simple` | The main-screen switches and the engine rules behind them |
 | `widget` | Glance widget, receivers, `ExecuteRoutineActionCallback`, `WidgetConfigActivity` |
-| `ui` | Home, Templates, Rule Builder, Setup |
+| `ui` | Main screen (`simple`), expert Home, Templates, Rule Builder, Setup |

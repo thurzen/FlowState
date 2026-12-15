@@ -103,7 +103,10 @@ class PermissionManager @Inject constructor(
             } else Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
         FlowPermission.BATTERY_OPTIMIZATION ->
             Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg"))
-        FlowPermission.DND_ACCESS -> Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+        FlowPermission.DND_ACCESS ->
+            // Opens FlowState's own page where the device has it; the plain list needs searching.
+            Intent(ACTION_DND_DETAIL, Uri.parse("package:$pkg")).takeIf { it.resolveActivity(context.packageManager) != null }
+                ?: Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
         FlowPermission.WRITE_SETTINGS -> Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$pkg"))
         FlowPermission.USAGE_STATS -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
         FlowPermission.DEVICE_ADMIN -> Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
@@ -128,6 +131,10 @@ class PermissionManager @Inject constructor(
         val expected = ComponentName(context, FlowAccessibilityService::class.java)
         val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
+    }
+
+    private companion object {
+        const val ACTION_DND_DETAIL = "android.settings.NOTIFICATION_POLICY_ACCESS_DETAIL_SETTINGS"
     }
 
     private fun adminComponent() = ComponentName(context, FlowDeviceAdminReceiver::class.java)
