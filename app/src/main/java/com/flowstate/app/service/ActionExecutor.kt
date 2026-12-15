@@ -25,6 +25,7 @@ import android.provider.Settings
 import android.telephony.TelephonyManager
 import com.flowstate.app.domain.model.ActionSpec
 import com.flowstate.app.domain.model.AudioStream
+import com.flowstate.app.domain.model.DndPolicy
 import com.flowstate.app.domain.model.HttpMethod
 import com.flowstate.app.domain.model.IntentTarget
 import com.flowstate.app.domain.model.PrivateDnsMode
@@ -89,7 +90,7 @@ class ActionExecutor @Inject constructor(
             is ActionSpec.SetMobileData -> setMobileData(action.enabled)
             is ActionSpec.SetLocation -> setLocation(action.enabled)
             is ActionSpec.SetAirplaneMode -> setAirplaneMode(action.enabled)
-            is ActionSpec.SetDoNotDisturb -> setDoNotDisturb(action.enabled)
+            is ActionSpec.SetDoNotDisturb -> setDoNotDisturb(action)
             is ActionSpec.ForceStopApps -> forceStop(action.packages.map { variables.interpolate(it, scope) })
             is ActionSpec.SetRinger -> setRinger(action.mode)
             is ActionSpec.SetVolume -> setVolume(action.stream, action.percent)
@@ -134,11 +135,16 @@ class ActionExecutor @Inject constructor(
                 alarmPlayer.play(action.durationSec)
                 ActionResult.Success("Alarm ${action.durationSec}s")
             }
+            ActionSpec.StopAlarm -> {
+                alarmPlayer.stopPlaying()
+                ActionResult.Success("Alarm dihentikan")
+            }
             is ActionSpec.Notify -> {
                 notifier.notifyUser(
                     variables.interpolate(action.title, scope),
                     variables.interpolate(action.text, scope),
                     action.highPriority,
+                    action.stopsAlarm,
                 )
                 ActionResult.Success("Notifikasi dikirim")
             }
@@ -188,7 +194,8 @@ class ActionExecutor @Inject constructor(
             is ActionSpec.SetLocation -> ActionSpec.SetLocation(locationManager.isLocationEnabled)
             is ActionSpec.SetAirplaneMode -> ActionSpec.SetAirplaneMode(isAirplaneModeOn())
             is ActionSpec.SetDoNotDisturb -> ActionSpec.SetDoNotDisturb(
-                notificationManager.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
+                enabled = notificationManager.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL,
+                restore = if (action.favoriteCalls) notificationManager.notificationPolicy.toSpec() else null,
             )
             is ActionSpec.SetRinger -> ActionSpec.SetRinger(currentRinger())
             is ActionSpec.SetVolume -> {
@@ -226,7 +233,7 @@ class ActionExecutor @Inject constructor(
         if (wifi.isWifiEnabled == enabled) return ActionResult.Success("Wi-Fi sudah ${onOff(enabled)}")
         // Returns false for non-system apps on Android 10+, but some OEM builds still honour it.
         if (wifi.setWifiEnabled(enabled)) return ActionResult.Success("Wi-Fi ${onOff(enabled)}")
-        return viaPrivileged("Wi-Fi", Intent(Settings.Panel.ACTION_WIFI), { shizuku.setWifi(enabled) }, "svc wifi ${enableWord(enabled)}")
+        return viaPrivileged("Wi-Fi", Intent(Settings.Panel.ACTION_WIFI), { shizuku.setWifi(enabled) }, "svc wifi ${enableWord(enabled)}", ask("Wi-Fi", enabled))
     }
 
     @SuppressLint("MissingPermission")
@@ -249,7 +256,7 @@ class ActionExecutor @Inject constructor(
         // MODIFY_PHONE_STATE is signature-level: Shizuku (shell uid) or root are the only silent paths.
         return viaPrivileged(
             "Data seluler", Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY),
-            { shizuku.setMobileData(enabled) }, "svc data ${enableWord(enabled)}",
+            { shizuku.setMobileData(enabled) }, "svc data ${enableWord(enabled)}", ask("data seluler", enabled),
         )
     }
 
@@ -320,6 +327,7 @@ class ActionExecutor @Inject constructor(
         settingsIntent: Intent,
         shizukuCall: suspend () -> PrivilegedResult,
         rootCommand: String,
+        prompt: String = "Ubah $label sekarang?",
     ): ActionResult {
         if (shizuku.isReady) {
             val result = shizukuCall()
@@ -329,7 +337,7 @@ class ActionExecutor @Inject constructor(
             val result = shell.run(rootCommand, root = true)
             if (result.success) return ActionResult.Success("$label diubah via root")
         }
-        notifier.actionRequired(label, "Aktifkan Shizuku agar ini otomatis. Ketuk untuk mengubah $label sekarang.", settingsIntent)
+        notifier.actionRequired(prompt, "Ketuk di sini, lalu geser saklarnya.", settingsIntent)
         return ActionResult.NeedsUser("$label butuh Shizuku, root, atau ketukan user. Notifikasi panel dikirim.")
     }
 
@@ -345,6 +353,8 @@ class ActionExecutor @Inject constructor(
     /* ───────────── Sound & display ───────────── */
 
     private fun setRinger(mode: RingerMode): ActionResult {
+        // Setting the same mode again is not harmless: Android switches Do Not Disturb off on "normal".
+        if (currentRinger() == mode) return ActionResult.Success("Dering sudah $mode")
         val touchesDnd = mode == RingerMode.SILENT || audio.ringerMode == AudioManager.RINGER_MODE_SILENT
         if (touchesDnd && !notificationManager.isNotificationPolicyAccessGranted) {
             notifier.actionRequired(
@@ -361,7 +371,7 @@ class ActionExecutor @Inject constructor(
         return ActionResult.Success("Dering: $mode")
     }
 
-    private fun setDoNotDisturb(enabled: Boolean): ActionResult {
+    private fun setDoNotDisturb(action: ActionSpec.SetDoNotDisturb): ActionResult {
         if (!notificationManager.isNotificationPolicyAccessGranted) {
             notifier.actionRequired(
                 "Akses Jangan Ganggu", "Izinkan FlowState mengatur mode Jangan Ganggu.",
@@ -369,11 +379,34 @@ class ActionExecutor @Inject constructor(
             )
             return ActionResult.NeedsUser("Butuh akses Jangan Ganggu")
         }
+        if (action.enabled && action.favoriteCalls) notificationManager.notificationPolicy = favoriteCallsPolicy()
         notificationManager.setInterruptionFilter(
-            if (enabled) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL
+            if (action.enabled) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL
         )
-        return ActionResult.Success("Jangan Ganggu ${onOff(enabled)}")
+        action.restore?.let { notificationManager.notificationPolicy = it.toPolicy() }
+        return ActionResult.Success("Jangan Ganggu ${onOff(action.enabled)}")
     }
+
+    /** Android matches starred contacts itself, so FlowState never needs to read the contact list. */
+    private fun favoriteCallsPolicy() = NotificationManager.Policy(
+        NotificationManager.Policy.PRIORITY_CATEGORY_CALLS or
+            NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS or
+            NotificationManager.Policy.PRIORITY_CATEGORY_MEDIA,
+        NotificationManager.Policy.PRIORITY_SENDERS_STARRED,
+        NotificationManager.Policy.PRIORITY_SENDERS_STARRED,
+    )
+
+    private fun NotificationManager.Policy.toSpec() = DndPolicy(
+        priorityCategories, priorityCallSenders, priorityMessageSenders, suppressedVisualEffects,
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) priorityConversationSenders else 0,
+    )
+
+    private fun DndPolicy.toPolicy() =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            NotificationManager.Policy(categories, callSenders, messageSenders, visualEffects, conversationSenders)
+        } else {
+            NotificationManager.Policy(categories, callSenders, messageSenders, visualEffects)
+        }
 
     private fun setVolume(stream: AudioStream, percent: Int): ActionResult {
         val s = stream.toAudio()
@@ -505,6 +538,7 @@ class ActionExecutor @Inject constructor(
     private fun hasPermission(permission: String) =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
+    private fun ask(label: String, enabled: Boolean) = "${if (enabled) "Nyalakan" else "Matikan"} $label?"
     private fun onOff(enabled: Boolean) = if (enabled) "nyala" else "mati"
     private fun enableWord(enabled: Boolean) = if (enabled) "enable" else "disable"
 

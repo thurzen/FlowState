@@ -39,6 +39,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -69,12 +70,14 @@ import com.flowstate.app.permissions.FlowPermission
 import com.flowstate.app.permissions.PermissionKind
 import com.flowstate.app.simple.SimpleSwitch
 import com.flowstate.app.simple.SwitchOption
+import com.flowstate.app.simple.SwitchQuestion
 import com.flowstate.app.ui.components.FlowCard
 
 /** The whole app for most people: flip a switch, answer one question, done. */
 @Composable
 fun SimpleScreen(onOpenExpert: () -> Unit, contentPadding: PaddingValues, vm: SimpleViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val homeStep by vm.homeStep.collectAsStateWithLifecycle()
     val step by vm.step.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -98,7 +101,13 @@ fun SimpleScreen(onOpenExpert: () -> Unit, contentPadding: PaddingValues, vm: Si
         // lead to the settings page, so a fresh refusal is left alone.
         val neverShown = result.isNotEmpty() && result.values.none { it } && !couldAsk && !context.canExplain(result.keys.first())
         if (neverShown) {
-            openSettings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            openSettings(
+                if (step?.permission == FlowPermission.NOTIFICATIONS) {
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                } else {
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                }
+            )
         }
     }
 
@@ -134,8 +143,13 @@ fun SimpleScreen(onOpenExpert: () -> Unit, contentPadding: PaddingValues, vm: Si
                     SwitchCardView(
                         card = card,
                         onToggle = { vm.toggle(card.switch, it) },
-                        onChoose = { vm.choose(card.switch, it) },
+                        onChoose = { question, option -> vm.choose(card.switch, question, option) },
                         onFix = { vm.beginEnable(card.switch) },
+                        extra = {
+                            if (card.switch == SimpleSwitch.HOME) {
+                                HomePicker(homeStep, onSetHome = vm::setHomeHere) { openSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                            }
+                        },
                     )
                 }
                 item { ExpertRow(loaded.expertRulesOn, onOpenExpert) }
@@ -162,7 +176,13 @@ fun SimpleScreen(onOpenExpert: () -> Unit, contentPadding: PaddingValues, vm: Si
 }
 
 @Composable
-private fun SwitchCardView(card: SwitchCard, onToggle: (Boolean) -> Unit, onChoose: (SwitchOption) -> Unit, onFix: () -> Unit) {
+private fun SwitchCardView(
+    card: SwitchCard,
+    onToggle: (Boolean) -> Unit,
+    onChoose: (Int, SwitchOption) -> Unit,
+    onFix: () -> Unit,
+    extra: @Composable () -> Unit,
+) {
     FlowCard(highlighted = card.on && !card.blocked) {
         // The whole row is the switch, so it is easy to hit and read out as one control.
         Row(
@@ -189,10 +209,17 @@ private fun SwitchCardView(card: SwitchCard, onToggle: (Boolean) -> Unit, onChoo
             Button(onClick = onFix) { Text("Izinkan lagi", style = MaterialTheme.typography.titleSmall) }
             return@FlowCard
         }
-        Spacer(Modifier.height(16.dp))
-        Text(card.switch.question, style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(8.dp))
-        OptionRow(card.switch, card.option, onChoose)
+        extra()
+        card.switch.questions.forEachIndexed { index, question ->
+            Spacer(Modifier.height(16.dp))
+            Text(question.text, style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(8.dp))
+            OptionRow(question, card.answers[index]) { onChoose(index, it) }
+            if (question.hint.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(question.hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         if (card.activeNow) {
             Spacer(Modifier.height(12.dp))
             Text(
@@ -203,15 +230,52 @@ private fun SwitchCardView(card: SwitchCard, onToggle: (Boolean) -> Unit, onChoo
     }
 }
 
+/** The home switch needs to know where home is before its radius means anything. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OptionRow(switch: SimpleSwitch, selected: SwitchOption, onChoose: (SwitchOption) -> Unit) {
+private fun HomePicker(step: HomeStep, onSetHome: () -> Unit, onOpenLocation: () -> Unit) {
+    Spacer(Modifier.height(16.dp))
+    Text("Di mana rumahmu?", style = MaterialTheme.typography.titleSmall)
+    Spacer(Modifier.height(4.dp))
+    Text(
+        when (step) {
+            HomeStep.MISSING -> "Ketuk tombol ini waktu kamu sedang di rumah. Saklarnya baru jalan setelah itu."
+            HomeStep.SEARCHING -> "Mencari lokasimu, tunggu sebentar."
+            HomeStep.LOCATION_OFF -> "Lokasi HP sedang mati. Nyalakan dulu, lalu kembali ke sini dan coba lagi."
+            HomeStep.NOT_FOUND -> "Lokasimu belum ketemu. Coba lagi di dekat jendela."
+            HomeStep.SAVED -> "Lokasi rumah sudah disimpan, hanya di HP ini."
+        },
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(8.dp))
+    when (step) {
+        HomeStep.SEARCHING -> CircularProgressIndicator(Modifier.semantics { contentDescription = "Mencari lokasi" })
+        HomeStep.SAVED -> OutlinedButton(onClick = onSetHome) {
+            Text("Ganti ke tempatku sekarang", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+        }
+        else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onSetHome) {
+                Text(if (step == HomeStep.MISSING) "Ini rumahku" else "Coba lagi", style = MaterialTheme.typography.titleSmall)
+            }
+            if (step == HomeStep.LOCATION_OFF) {
+                OutlinedButton(onClick = onOpenLocation) {
+                    Text("Nyalakan lokasi", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OptionRow(question: SwitchQuestion, selected: SwitchOption, onChoose: (SwitchOption) -> Unit) {
     FlowRow(
         Modifier.selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        switch.options.forEach { option ->
+        question.options.forEach { option ->
             val isSelected = option == selected
             Surface(
                 shape = RoundedCornerShape(10.dp),
@@ -264,6 +328,10 @@ private fun PermissionDialog(step: PermissionStep, onAllow: () -> Unit, onSkip: 
             "Di layar berikutnya, nyalakan izinnya. Setelah itu kembali ke sini."
         FlowPermission.NOTIFICATIONS -> "Izinkan mengirim pemberitahuan" to
             "Pengingatnya muncul sebagai pemberitahuan. Ketuk Izinkan saat HP bertanya."
+        FlowPermission.LOCATION -> "Izinkan melihat lokasi" to
+            "Dipakai untuk tahu kapan kamu sampai atau keluar rumah. Pilih lokasi akurat, lalu \"Saat aplikasi digunakan\"."
+        FlowPermission.BACKGROUND_LOCATION -> "Izinkan lokasi sepanjang waktu" to
+            "Supaya tetap jalan saat FlowState ditutup. Di layar berikutnya pilih \"Izinkan sepanjang waktu\", lalu kembali ke sini."
         FlowPermission.BATTERY_OPTIMIZATION -> "Izinkan jalan saat layar mati" to
             "Tanpa ini, HP bisa menghentikan FlowState diam-diam. Ketuk Izinkan saat HP bertanya."
         else -> step.permission.title to step.permission.rationale

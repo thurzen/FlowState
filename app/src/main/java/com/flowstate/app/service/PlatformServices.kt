@@ -178,10 +178,23 @@ class BootReceiver : BroadcastReceiver() {
 }
 
 /** Exact alarm for time boundaries; exact alarms are allowed to start a foreground service. */
+@AndroidEntryPoint
 class AlarmReceiver : BroadcastReceiver() {
+    @Inject lateinit var alarmPlayer: AlarmPlayer
+    @Inject lateinit var notifier: NotificationHelper
+
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == ACTION_REEVALUATE) RuleEngineService.reevaluate(context)
+        when (intent.action) {
+            ACTION_REEVALUATE -> RuleEngineService.reevaluate(context)
+            ACTION_STOP_ALARM -> {
+                alarmPlayer.stopPlaying()
+                notifier.cancelAlarmNotice()
+            }
+        }
     }
 
-    companion object { const val ACTION_REEVALUATE = "com.flowstate.app.alarm.REEVALUATE" }
+    companion object {
+        const val ACTION_REEVALUATE = "com.flowstate.app.alarm.REEVALUATE"
+        const val ACTION_STOP_ALARM = "com.flowstate.app.alarm.STOP"
+    }
 }

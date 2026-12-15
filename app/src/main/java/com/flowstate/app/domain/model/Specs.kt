@@ -37,7 +37,13 @@ sealed interface TriggerSpec {
     data class BluetoothConnected(val address: String = "", val nameRegex: String = "") : TriggerSpec
 
     @Serializable @SerialName("geofence")
-    data class Geofence(val latitude: Double, val longitude: Double, val radiusMeters: Float = 150f) : TriggerSpec
+    data class Geofence(
+        val latitude: Double,
+        val longitude: Double,
+        val radiusMeters: Float = 150f,
+        /** True outside the circle instead. Unlike NOT, it stays false while the position is unknown. */
+        val outside: Boolean = false,
+    ) : TriggerSpec
 
     @Serializable @SerialName("orientation")
     data class Orientation(val landscape: Boolean) : TriggerSpec
@@ -52,9 +58,15 @@ sealed interface TriggerSpec {
     @Serializable @SerialName("app")
     data class AppForeground(val packages: List<String>) : TriggerSpec
 
-    /** True once the device has stayed locked for [forMinutes] (lock screen visible or screen off). */
+    /** True once the device has stayed locked for [forMinutes] plus [forSeconds] (lock screen visible or screen off). */
     @Serializable @SerialName("locked")
-    data class DeviceLocked(val forMinutes: Int = 0) : TriggerSpec
+    data class DeviceLocked(val forMinutes: Int = 0, val forSeconds: Int = 0) : TriggerSpec {
+        val durationMs: Long get() = forMinutes * 60_000L + forSeconds * 1_000L
+    }
+
+    /** True once the SIM has had no signal for [forSeconds]. Airplane mode does not count. */
+    @Serializable @SerialName("signal_lost")
+    data class SignalLost(val forSeconds: Int = 60) : TriggerSpec
 
     @Serializable @SerialName("calendar")
     data class CalendarEvent(val titleRegex: String) : TriggerSpec
@@ -114,6 +126,10 @@ fun ConditionNode.leaves(): List<TriggerSpec> = when (this) {
 
 /* ───────────────────────────── Actions ───────────────────────────── */
 
+/** Mirror of NotificationManager.Policy. */
+@Serializable
+data class DndPolicy(val categories: Int, val callSenders: Int, val messageSenders: Int, val visualEffects: Int, val conversationSenders: Int = 0)
+
 @Serializable
 sealed interface ActionSpec {
     @Serializable @SerialName("wifi") data class SetWifi(val enabled: Boolean) : ActionSpec
@@ -121,7 +137,13 @@ sealed interface ActionSpec {
     @Serializable @SerialName("mobile_data") data class SetMobileData(val enabled: Boolean) : ActionSpec
     @Serializable @SerialName("location") data class SetLocation(val enabled: Boolean) : ActionSpec
     @Serializable @SerialName("airplane") data class SetAirplaneMode(val enabled: Boolean) : ActionSpec
-    @Serializable @SerialName("dnd") data class SetDoNotDisturb(val enabled: Boolean) : ActionSpec
+    @Serializable @SerialName("dnd") data class SetDoNotDisturb(
+        val enabled: Boolean,
+        /** Let calls from starred contacts ring through. */
+        val favoriteCalls: Boolean = false,
+        /** The user's own Do Not Disturb rules, put back on revert. */
+        val restore: DndPolicy? = null,
+    ) : ActionSpec
     @Serializable @SerialName("force_stop") data class ForceStopApps(val packages: List<String>) : ActionSpec
     @Serializable @SerialName("ringer") data class SetRinger(val mode: RingerMode) : ActionSpec
     @Serializable @SerialName("volume") data class SetVolume(val stream: AudioStream, val percent: Int) : ActionSpec
@@ -164,7 +186,14 @@ sealed interface ActionSpec {
     @Serializable @SerialName("dismiss_notif") data class DismissNotifications(val packageRegex: String = "", val textRegex: String = "") : ActionSpec
     @Serializable @SerialName("lock") data object LockScreen : ActionSpec
     @Serializable @SerialName("alarm") data class PlayAlarm(val durationSec: Int = 30) : ActionSpec
-    @Serializable @SerialName("notify") data class Notify(val title: String, val text: String, val highPriority: Boolean = false) : ActionSpec
+    @Serializable @SerialName("stop_alarm") data object StopAlarm : ActionSpec
+    @Serializable @SerialName("notify") data class Notify(
+        val title: String,
+        val text: String,
+        val highPriority: Boolean = false,
+        /** Adds a button that silences a running [PlayAlarm]. */
+        val stopsAlarm: Boolean = false,
+    ) : ActionSpec
     @Serializable @SerialName("vibrate") data class Vibrate(val durationMs: Long = 600) : ActionSpec
     @Serializable @SerialName("clipboard") data class CopyToClipboard(val text: String) : ActionSpec
     @Serializable @SerialName("set_var") data class SetVariable(val name: String, val value: String) : ActionSpec

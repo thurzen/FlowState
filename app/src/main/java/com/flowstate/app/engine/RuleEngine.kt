@@ -121,7 +121,7 @@ class RuleEngine @Inject constructor(
         mutex.withLock {
             val ids = rules.map { it.id }.toSet()
             // Rules deleted while active: revert using the cached definition.
-            activeIds.filter { it !in ids }.forEach { id ->
+            activeIds.filter { it !in ids }.sortedDescending().forEach { id ->
                 knownRules[id]?.let { exitLocked(it, "Rutinitas dihapus", persist = false) } ?: activeIds.remove(id)
             }
             knownRules.keys.retainAll(ids)
@@ -136,7 +136,8 @@ class RuleEngine @Inject constructor(
             .filter { it.enabled && !it.isManual && !it.isEventDriven }
             .partition { ConditionEvaluator.evaluate(it.condition, state, null) }
         // Exits first: a rule that starts now must capture the settings the ending rules left behind.
-        ended.filter { it.id in activeIds }.forEach { exitLocked(it, "Konteks berakhir") }
+        // Newest first, so the rule that changed a setting first is the last to restore it.
+        ended.filter { it.id in activeIds }.sortedByDescending { it.id }.forEach { exitLocked(it, "Konteks berakhir") }
         matching.filter { it.id !in activeIds }.sortedBy { it.id }.forEach { enterLocked(it, "Konteks terpenuhi") }
     }
 
@@ -166,8 +167,12 @@ class RuleEngine @Inject constructor(
         // Explicit exit actions replace the snapshot, so nothing needs to be captured then.
         val recorder = autoRevert.recorderFor(rule)
         val pendingExits = exitJobs.values.toList()
+        val earlierEntries = entryJobs.values.filter { it.isActive }
         entryJobs[rule.id] = scope.launch {
             pendingExits.joinAll() // never let an earlier revert overwrite this cycle
+            // Rules that start together run in order, so each captures what the previous one left.
+            // The limit keeps a rule with long waits from holding up the rest.
+            withTimeoutOrNull(ENTRY_ORDER_MS) { earlierEntries.joinAll() }
             val outcome = interpreter.run(rule.entryBlocks(), ExecutionContext(rule, recorder = recorder))
             logs.log(rule, LogPhase.ENTER, outcome.success, "$reason · ${outcome.summary}")
         }
@@ -196,5 +201,8 @@ class RuleEngine @Inject constructor(
         widgetSync.refresh()
     }
 
-    private companion object { const val MANUAL_AWAIT_MS = 8_000L }
+    private companion object {
+        const val MANUAL_AWAIT_MS = 8_000L
+        const val ENTRY_ORDER_MS = 3_000L
+    }
 }

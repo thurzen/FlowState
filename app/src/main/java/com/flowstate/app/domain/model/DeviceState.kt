@@ -14,6 +14,8 @@ data class DeviceState(
     val screenOn: Boolean = true,
     val lockedSince: Long? = null,
     val headsetConnected: Boolean = false,
+    /** When the SIM lost its signal; null while there is signal, in airplane mode, or while nothing watches it. */
+    val signalLostSince: Long? = null,
     val activeCalendarTitles: List<String> = emptyList(),
     val now: Long = System.currentTimeMillis(),
 )

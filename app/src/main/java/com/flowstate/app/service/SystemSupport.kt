@@ -83,11 +83,13 @@ class AlarmPlayer @Inject constructor(@ApplicationContext private val context: C
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var player: MediaPlayer? = null
     private var stopJob: Job? = null
+    private var volumeBefore: Int? = null
 
     fun play(durationSec: Int) {
         scope.launch {
             stop()
             val audio = context.getSystemService(AudioManager::class.java)
+            volumeBefore = audio.getStreamVolume(AudioManager.STREAM_ALARM)
             audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -110,7 +112,10 @@ class AlarmPlayer @Inject constructor(@ApplicationContext private val context: C
         }
     }
 
-    fun stop() {
+    /** Safe from any thread. */
+    fun stopPlaying() { scope.launch { stop() } }
+
+    private fun stop() {
         stopJob?.cancel()
         stopJob = null
         player?.run {
@@ -118,6 +123,9 @@ class AlarmPlayer @Inject constructor(@ApplicationContext private val context: C
             release()
         }
         player = null
+        // Give the user's own alarm volume back, or tomorrow's wake-up alarm would be at full blast.
+        volumeBefore?.let { context.getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_ALARM, it, 0) }
+        volumeBefore = null
     }
 }
 
@@ -175,10 +183,14 @@ class NotificationHelper @Inject constructor(@ApplicationContext private val con
     }
 
     @SuppressLint("MissingPermission")
-    fun notifyUser(title: String, text: String, highPriority: Boolean) {
+    fun notifyUser(title: String, text: String, highPriority: Boolean, stopsAlarm: Boolean = false) {
         if (!canPost()) return
+        val id = if (stopsAlarm) ALARM_ID else ids.incrementAndGet()
+        val stop = if (stopsAlarm) PendingIntent.getBroadcast(
+            context, 1, Intent(context, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_STOP_ALARM), PendingIntent.FLAG_IMMUTABLE,
+        ) else null
         manager.notify(
-            ids.incrementAndGet(),
+            id,
             NotificationCompat.Builder(context, if (highPriority) CH_ALERTS else CH_ACTION)
                 .setSmallIcon(R.drawable.ic_stat_flow)
                 .setContentTitle(title)
@@ -187,9 +199,15 @@ class NotificationHelper @Inject constructor(@ApplicationContext private val con
                 .setPriority(if (highPriority) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
                 .setAutoCancel(true)
                 .setContentIntent(openAppIntent())
+                .setGroup("notice$id")
+                // Swiping the notification away silences the alarm too.
+                .setDeleteIntent(stop)
+                .apply { if (stop != null) addAction(0, "Matikan alarm", stop) }
                 .build()
         )
     }
+
+    fun cancelAlarmNotice() = manager.cancel(ALARM_ID)
 
     /** Used when Android forbids a silent change: one tap opens the right settings panel. */
     @SuppressLint("MissingPermission")
@@ -207,6 +225,10 @@ class NotificationHelper @Inject constructor(@ApplicationContext private val con
                 .setContentText(text)
                 .setAutoCancel(true)
                 .setContentIntent(pending)
+                // Its own group: Android would bundle several, and tapping the bundle opens the app instead.
+                .setGroup(title)
+                // Out of date soon after, e.g. once the user is back home.
+                .setTimeoutAfter(ACTION_TIMEOUT_MS)
                 .build()
         )
     }
@@ -224,5 +246,7 @@ class NotificationHelper @Inject constructor(@ApplicationContext private val con
         const val CH_ALERTS = "alerts"
         const val CH_ACTION = "action_required"
         const val FOREGROUND_ID = 1001
+        const val ALARM_ID = 1002
+        private const val ACTION_TIMEOUT_MS = 30 * 60_000L
     }
 }

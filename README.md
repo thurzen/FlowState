@@ -1,16 +1,18 @@
 # FlowState
 
-A phone that looks after itself. The main screen is a short list of switches in plain language: flip one, answer at most one question, done. No Shizuku, no root, no rules to write.
+A phone that looks after itself. The main screen is a short list of switches in plain language: flip one, answer a short question or two, done. No Shizuku, no root, no rules to write.
 
 | Switch | What it does |
 |---|---|
-| Bunyikan HP kalau lama tidak dipegang | Silent while in use, loud after 5, 10 or 30 minutes locked, so a misplaced phone can be called |
-| Senyap saat tidur | Silent during sleep hours, alarms still ring, sound returns in the morning |
+| Bunyikan HP kalau lama tidak dipegang | Silent while in use, loud after 30 seconds, 1 or 3 minutes locked, so a misplaced phone can be called |
+| Senyap saat tidur | Silent during sleep hours, alarms still ring, calls from starred contacts can still ring through |
+| Internet siap di rumah dan di luar | Within a radius of home: reminds you to turn Wi-Fi on. Outside it: mobile data. One tap each, automatic with Shizuku |
+| Beri tahu kalau sinyal hilang | Notification and vibration when mobile service is gone |
 | Redupkan layar saat baterai hampir habis | Dims the screen below 15, 20 or 30%, undone when charging |
-| Ingatkan cabut charger | Notification and vibration at 80, 90 or 100% |
+| Ingatkan cabut charger | Vibration or a 30-second alarm at 80, 90 or 100%. Only vibrates during sleep hours |
 | Volume aman saat pakai earphone | Sets a safe media volume when earphones connect |
 
-Each switch asks for its permissions only when it is turned on. Turning it off gives back the settings you had before.
+Each switch asks for its permissions only when it is turned on. Turning it off gives back the settings you had before. The home position stays on the phone and is read from Wi-Fi and cell towers, with GPS only as a fallback.
 
 **Untuk ahli** (bottom of the main screen) holds the full engine: Basic Mode (one trigger, then a list of actions, with Auto-Revert), Advanced Mode (AND/OR/NOT contexts, IF/ELSE IF/ELSE, FOR/WHILE, variables, HTTP, intents, shell), 15 templates, system control through Shizuku, JSON backup/restore, and Glance home-screen widgets. Built with Kotlin and Jetpack Compose.
 

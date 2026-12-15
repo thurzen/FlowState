@@ -35,7 +35,14 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.CalendarContract
+import android.provider.Settings
+import android.telephony.PhoneStateListener
+import android.telephony.ServiceState
+import android.telephony.SignalStrength
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.app.ServiceCompat
@@ -50,6 +57,7 @@ import com.flowstate.app.engine.DeviceStateRepository
 import com.flowstate.app.engine.RuleEngine
 import com.flowstate.app.permissions.FlowPermission
 import com.flowstate.app.permissions.PermissionManager
+import com.flowstate.app.simple.HomeLocator
 import com.flowstate.app.simple.SimpleRules
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -83,6 +91,7 @@ class RuleEngineService : Service() {
     @Inject lateinit var notifier: NotificationHelper
     @Inject lateinit var alarmScheduler: AlarmScheduler
     @Inject lateinit var permissionManager: PermissionManager
+    @Inject lateinit var homeLocator: HomeLocator
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
@@ -95,7 +104,13 @@ class RuleEngineService : Service() {
     private var intentReceiver: BroadcastReceiver? = null
     private var registeredIntentActions: Set<String> = emptySet()
     private var locationListening = false
+    private var lastPositionAt = 0L
+    private var lastGpsAt = 0L
     private var usagePollJob: Job? = null
+    private var stopSignalWatch: (() -> Unit)? = null
+    private var signalLevel = 4
+    private var serviceState = ServiceState.STATE_IN_SERVICE
+    private val telephony by lazy { getSystemService(TelephonyManager::class.java) }
     private var wifiCallbackRegistered = false
 
     private val systemReceiver = object : BroadcastReceiver() {
@@ -129,8 +144,7 @@ class RuleEngineService : Service() {
 
     /** Implements every method: on API 29 the non-location callbacks are still abstract. */
     private val locationListener = object : LocationListener {
-        override fun onLocationChanged(location: Location) =
-            stateRepo.update { it.copy(latitude = location.latitude, longitude = location.longitude) }
+        override fun onLocationChanged(location: Location) = onPosition(location)
         override fun onProviderEnabled(provider: String) = Unit
         override fun onProviderDisabled(provider: String) = Unit
         @Deprecated("Deprecated in Java")
@@ -159,6 +173,7 @@ class RuleEngineService : Service() {
                 val leaves = all.filter { it.enabled }.flatMap { it.condition.leaves() }
                 updateIntentReceiver(leaves.filterIsInstance<TriggerSpec.IntentEvent>().map { it.action }.toSet())
                 updateLocationListening(leaves.any { it is TriggerSpec.Geofence })
+                updateSignalWatch(leaves.any { it is TriggerSpec.SignalLost })
                 updateUsagePolling(leaves.any { it is TriggerSpec.AppForeground })
                 refreshCalendar()
                 scheduleNextBoundary()
@@ -200,6 +215,7 @@ class RuleEngineService : Service() {
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         if (wifiCallbackRegistered) runCatching { connectivity.unregisterNetworkCallback(wifiCallback) }
         if (locationListening) locationManager.removeUpdates(locationListener)
+        stopSignalWatch?.invoke()
         scope.cancel()
         super.onDestroy()
     }
@@ -265,6 +281,7 @@ class RuleEngineService : Service() {
             Intent.ACTION_TIME_TICK -> {
                 refreshLockState()
                 stateRepo.touch()
+                checkPositionIsFresh()
                 scope.launch { refreshCalendar() }
                 updateUsagePolling(rules.any { r -> r.enabled && r.condition.leaves().any { it is TriggerSpec.AppForeground } })
             }
@@ -386,7 +403,7 @@ class RuleEngineService : Service() {
                 locationManager.hasProvider(LocationManager.FUSED_PROVIDER)
             ) LocationManager.FUSED_PROVIDER else LocationManager.NETWORK_PROVIDER
             runCatching {
-                locationManager.requestLocationUpdates(provider, 60_000L, 50f, locationListener, Looper.getMainLooper())
+                locationManager.requestLocationUpdates(provider, LOCATION_INTERVAL_MS, 0f, locationListener, Looper.getMainLooper())
                 locationManager.getLastKnownLocation(provider)?.let(locationListener::onLocationChanged)
                 locationListening = true
             }.onFailure { Log.w(TAG, "Location updates failed", it) }
@@ -394,6 +411,67 @@ class RuleEngineService : Service() {
             locationManager.removeUpdates(locationListener)
             locationListening = false
         }
+    }
+
+    /** A rough cell-tower fix can be a kilometre off, which would look like leaving home. */
+    private fun onPosition(location: Location) {
+        if (location.hasAccuracy() && location.accuracy > MAX_POSITION_ERROR_M) return
+        lastPositionAt = SystemClock.elapsedRealtime()
+        stateRepo.update { it.copy(latitude = location.latitude, longitude = location.longitude) }
+    }
+
+    /** Asks GPS only when the battery-friendly position has been missing for a while. */
+    private fun checkPositionIsFresh() {
+        val now = SystemClock.elapsedRealtime()
+        if (!locationListening || now - lastPositionAt < POSITION_STALE_MS || now - lastGpsAt < POSITION_STALE_MS) return
+        lastGpsAt = now
+        scope.launch { homeLocator.gps()?.let(::onPosition) }
+    }
+
+    /* ───────────── Mobile signal ───────────── */
+
+    /**
+     * Watches bars and network registration: a phone can show bars and still be out of service.
+     * Neither needs a permission. It only runs while a rule uses it.
+     */
+    @Suppress("DEPRECATION") // PhoneStateListener is the only option below Android 12.
+    private fun updateSignalWatch(needed: Boolean) {
+        if (needed == (stopSignalWatch != null)) return
+        if (!needed) {
+            stopSignalWatch?.invoke()
+            stopSignalWatch = null
+            stateRepo.update { it.copy(signalLostSince = null) }
+            return
+        }
+        stopSignalWatch = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val callback = object : TelephonyCallback(), TelephonyCallback.SignalStrengthsListener, TelephonyCallback.ServiceStateListener {
+                override fun onSignalStrengthsChanged(strength: SignalStrength) = onSignal(level = strength.level)
+                override fun onServiceStateChanged(serviceState: ServiceState) = onSignal(service = serviceState.state)
+            }
+            telephony.registerTelephonyCallback(mainExecutor, callback);
+            { telephony.unregisterTelephonyCallback(callback) }
+        } else {
+            val listener = object : PhoneStateListener() {
+                @Deprecated("Deprecated in Java")
+                override fun onSignalStrengthsChanged(strength: SignalStrength) = onSignal(level = strength.level)
+                @Deprecated("Deprecated in Java")
+                override fun onServiceStateChanged(serviceState: ServiceState) = onSignal(service = serviceState.state)
+            }
+            telephony.listen(listener, PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or PhoneStateListener.LISTEN_SERVICE_STATE);
+            { telephony.listen(listener, PhoneStateListener.LISTEN_NONE) }
+        }
+    }
+
+    private fun onSignal(level: Int = signalLevel, service: Int = serviceState) {
+        signalLevel = level
+        serviceState = service
+        val radioOff = Settings.Global.getInt(contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
+        val noNetwork = service == ServiceState.STATE_OUT_OF_SERVICE || service == ServiceState.STATE_EMERGENCY_ONLY
+        val lost = (level == 0 || noNetwork) && !radioOff && telephony.simState == TelephonyManager.SIM_STATE_READY
+        val since = stateRepo.state.value.signalLostSince
+        if (lost == (since != null)) return
+        stateRepo.update { it.copy(signalLostSince = if (lost) System.currentTimeMillis() else null) }
+        if (lost) scheduleNextBoundary()
     }
 
     /* ───────────── Foreground app (UsageStats fallback) ───────────── */
@@ -491,7 +569,13 @@ class RuleEngineService : Service() {
         }
         state.lockedSince?.let { since ->
             enabledLeaves.filterIsInstance<TriggerSpec.DeviceLocked>()
-                .map { since + it.forMinutes * 60_000L }
+                .map { since + it.durationMs }
+                .filter { it > now }
+                .forEach { candidates += it }
+        }
+        state.signalLostSince?.let { since ->
+            enabledLeaves.filterIsInstance<TriggerSpec.SignalLost>()
+                .map { since + it.forSeconds * 1_000L }
                 .filter { it > now }
                 .forEach { candidates += it }
         }
@@ -510,6 +594,9 @@ class RuleEngineService : Service() {
     companion object {
         private const val TAG = "RuleEngineService"
         private const val USAGE_POLL_MS = 3_000L
+        private const val LOCATION_INTERVAL_MS = 120_000L
+        private const val POSITION_STALE_MS = 5 * 60_000L
+        private const val MAX_POSITION_ERROR_M = 200f
         const val ACTION_START = "com.flowstate.app.action.START"
         const val ACTION_RUN_RULE = "com.flowstate.app.action.RUN_RULE"
         const val ACTION_REEVALUATE = "com.flowstate.app.action.REEVALUATE"

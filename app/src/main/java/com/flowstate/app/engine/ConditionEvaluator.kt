@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object ConditionEvaluator {
 
+    private const val OUTSIDE_MARGIN = 1.25f
     private val regexCache = ConcurrentHashMap<String, Regex>()
 
     fun evaluate(node: ConditionNode, state: DeviceState, event: DeviceEvent?): Boolean = when (node) {
@@ -38,7 +39,8 @@ object ConditionEvaluator {
             if (lat == null || lng == null) false else {
                 val out = FloatArray(1)
                 Location.distanceBetween(lat, lng, t.latitude, t.longitude, out)
-                out[0] <= t.radiusMeters
+                // The gap between the two circles keeps a wavering position from flipping back and forth.
+                if (t.outside) out[0] > t.radiusMeters * OUTSIDE_MARGIN else out[0] <= t.radiusMeters
             }
         }
 
@@ -60,7 +62,9 @@ object ConditionEvaluator {
 
         is TriggerSpec.AppForeground -> s.foregroundPackage != null && s.foregroundPackage in t.packages
 
-        is TriggerSpec.DeviceLocked -> s.lockedSince != null && s.now - s.lockedSince >= t.forMinutes * 60_000L
+        is TriggerSpec.DeviceLocked -> s.lockedSince != null && s.now - s.lockedSince >= t.durationMs
+
+        is TriggerSpec.SignalLost -> s.signalLostSince != null && s.now - s.signalLostSince >= t.forSeconds * 1_000L
 
         is TriggerSpec.CalendarEvent -> s.activeCalendarTitles.any { title -> regex(t.titleRegex)?.containsMatchIn(title) == true }
 

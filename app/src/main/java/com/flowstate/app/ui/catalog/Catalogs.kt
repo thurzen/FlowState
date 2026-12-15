@@ -84,9 +84,9 @@ object TriggerCatalog {
             build = { TriggerSpec.BluetoothConnected(it.s("address"), it.s("name")) },
             read = { (it as? TriggerSpec.BluetoothConnected)?.let { t -> mapOf("address" to t.address, "name" to t.nameRegex) } }),
         SpecType("geofence", "Geofence", "State",
-            listOf(FieldDef("lat", "Latitude", FieldKind.DECIMAL), FieldDef("lng", "Longitude", FieldKind.DECIMAL), FieldDef("radius", "Radius (m)", FieldKind.NUMBER, "150")),
-            build = { TriggerSpec.Geofence(it.d("lat"), it.d("lng"), it.f("radius")) },
-            read = { (it as? TriggerSpec.Geofence)?.let { t -> mapOf("lat" to "${t.latitude}", "lng" to "${t.longitude}", "radius" to "${t.radiusMeters.toInt()}") } }),
+            listOf(FieldDef("lat", "Latitude", FieldKind.DECIMAL), FieldDef("lng", "Longitude", FieldKind.DECIMAL), FieldDef("radius", "Radius (m)", FieldKind.NUMBER, "150"), FieldDef("outside", "Di luar radius", FieldKind.BOOL, "false")),
+            build = { TriggerSpec.Geofence(it.d("lat"), it.d("lng"), it.f("radius"), it.b("outside")) },
+            read = { (it as? TriggerSpec.Geofence)?.let { t -> mapOf("lat" to "${t.latitude}", "lng" to "${t.longitude}", "radius" to "${t.radiusMeters.toInt()}", "outside" to "${t.outside}") } }),
         SpecType("orientation", "Orientasi layar", "State",
             listOf(FieldDef("o", "Orientasi", FieldKind.CHOICE, "Landscape", listOf("Landscape", "Portrait"))),
             build = { TriggerSpec.Orientation(it.s("o") == "Landscape") },
@@ -107,9 +107,13 @@ object TriggerCatalog {
             build = { TriggerSpec.AppForeground(it.s("packages").split(',').map(String::trim).filter(String::isNotEmpty)) },
             read = { (it as? TriggerSpec.AppForeground)?.let { t -> mapOf("packages" to t.packages.joinToString(",")) } }),
         SpecType("locked", "Perangkat terkunci", "State",
-            listOf(FieldDef("minutes", "Selama minimal (menit)", FieldKind.NUMBER, "5")),
-            build = { TriggerSpec.DeviceLocked(it.i("minutes")) },
-            read = { (it as? TriggerSpec.DeviceLocked)?.let { t -> mapOf("minutes" to "${t.forMinutes}") } }),
+            listOf(FieldDef("minutes", "Selama minimal (menit)", FieldKind.NUMBER, "5"), FieldDef("seconds", "Ditambah (detik)", FieldKind.NUMBER, "0")),
+            build = { TriggerSpec.DeviceLocked(it.i("minutes"), it.i("seconds")) },
+            read = { (it as? TriggerSpec.DeviceLocked)?.let { t -> mapOf("minutes" to "${t.forMinutes}", "seconds" to "${t.forSeconds}") } }),
+        SpecType("signal_lost", "Sinyal seluler hilang", "State",
+            listOf(FieldDef("seconds", "Selama minimal (detik)", FieldKind.NUMBER, "60")),
+            build = { TriggerSpec.SignalLost(it.i("seconds", 60).coerceAtLeast(0)) },
+            read = { (it as? TriggerSpec.SignalLost)?.let { t -> mapOf("seconds" to "${t.forSeconds}") } }),
         SpecType("calendar", "Event kalender aktif", "State",
             listOf(FieldDef("regex", "Judul (regex)", default = "(?i)meeting|rapat")),
             build = { TriggerSpec.CalendarEvent(it.s("regex")) },
@@ -141,7 +145,13 @@ object TriggerCatalog {
     fun typeOf(spec: TriggerSpec) = types.first { it.read(spec) != null }
     fun describe(spec: TriggerSpec): String = when (spec) {
         // A bare number reads as noise on the card; spell the unit out.
-        is TriggerSpec.DeviceLocked -> if (spec.forMinutes <= 0) "Perangkat terkunci" else "Perangkat terkunci minimal ${spec.forMinutes} menit"
+        is TriggerSpec.DeviceLocked -> listOfNotNull(
+            "Perangkat terkunci",
+            "minimal".takeIf { spec.durationMs > 0 },
+            "${spec.forMinutes} menit".takeIf { spec.forMinutes > 0 },
+            "${spec.forSeconds} detik".takeIf { spec.forSeconds > 0 },
+        ).joinToString(" ")
+        is TriggerSpec.SignalLost -> "Sinyal seluler hilang minimal ${spec.forSeconds} detik"
         else -> describeSpec(typeOf(spec), spec)
     }
 }
@@ -178,6 +188,9 @@ object ActionCatalog {
             listOf(FieldDef("sec", "Durasi (detik)", FieldKind.NUMBER, "30")),
             build = { ActionSpec.PlayAlarm(it.i("sec", 30)) },
             read = { (it as? ActionSpec.PlayAlarm)?.let { a -> mapOf("sec" to "${a.durationSec}") } }),
+        SpecType("stop_alarm", "Hentikan alarm", "Suara & layar",
+            build = { ActionSpec.StopAlarm },
+            read = { if (it == ActionSpec.StopAlarm) emptyMap() else null }),
         toggle("sync", "Auto-sync akun", "Sistem", { ActionSpec.SetAutoSync(it) }) { (it as? ActionSpec.SetAutoSync)?.enabled },
         SpecType("call_filter", "Filter panggilan", "Sistem",
             listOf(FieldDef("mode", "Mode", FieldKind.CHOICE, CALL_LABELS[1], CALL_LABELS)),

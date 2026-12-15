@@ -7,6 +7,8 @@ import com.flowstate.app.data.repo.RuleRepository
 import com.flowstate.app.permissions.FlowPermission
 import com.flowstate.app.permissions.PermissionManager
 import com.flowstate.app.service.RuleEngineService
+import com.flowstate.app.simple.HomeFix
+import com.flowstate.app.simple.HomeLocator
 import com.flowstate.app.simple.SimpleRules
 import com.flowstate.app.simple.SimpleSwitch
 import com.flowstate.app.simple.SimpleSwitchRepository
@@ -28,12 +30,14 @@ import javax.inject.Inject
 data class SwitchCard(
     val switch: SimpleSwitch,
     val on: Boolean,
-    val option: SwitchOption,
+    val answers: List<SwitchOption>,
     /** On, but a permission it cannot work without was taken away. */
     val blocked: Boolean,
     /** Its effect is applied right now, e.g. it is bedtime. */
     val activeNow: Boolean,
 )
+
+enum class HomeStep { MISSING, SEARCHING, LOCATION_OFF, NOT_FOUND, SAVED }
 
 data class SimpleState(val cards: List<SwitchCard>, val expertRulesOn: Int)
 
@@ -46,6 +50,7 @@ data class PermissionStep(val switch: SimpleSwitch, val permission: FlowPermissi
 @HiltViewModel
 class SimpleViewModel @Inject constructor(
     private val repository: SimpleSwitchRepository,
+    private val locator: HomeLocator,
     val permissions: PermissionManager,
     rules: RuleRepository,
     @ApplicationContext private val context: Context,
@@ -59,7 +64,7 @@ class SimpleViewModel @Inject constructor(
             cards = SimpleSwitch.entries.map { switch ->
                 val setting = settings.getValue(switch)
                 SwitchCard(
-                    switch, setting.on, setting.option,
+                    switch, setting.on, setting.answers,
                     blocked = setting.on && missing(switch).any { it != FlowPermission.BATTERY_OPTIMIZATION },
                     activeNow = when (switch) {
                         SimpleSwitch.SLEEP -> SimpleRules.SLEEP in active
@@ -78,6 +83,11 @@ class SimpleViewModel @Inject constructor(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages
 
+    private val homeAttempt = MutableStateFlow<HomeStep?>(null)
+    val homeStep: StateFlow<HomeStep> = combine(homeAttempt, repository.home) { attempt, home ->
+        attempt ?: if (home == null) HomeStep.MISSING else HomeStep.SAVED
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeStep.MISSING)
+
     private var stepTotal = 0
 
     init { viewModelScope.launch { repository.sync() } }
@@ -95,7 +105,25 @@ class SimpleViewModel @Inject constructor(
         advance(switch, needed)
     }
 
-    fun choose(switch: SimpleSwitch, option: SwitchOption) { viewModelScope.launch { repository.choose(switch, option) } }
+    fun choose(switch: SimpleSwitch, question: Int, option: SwitchOption) {
+        viewModelScope.launch { repository.choose(switch, question, option) }
+    }
+
+    fun setHomeHere() {
+        if (homeAttempt.value == HomeStep.SEARCHING) return
+        homeAttempt.value = HomeStep.SEARCHING
+        viewModelScope.launch {
+            homeAttempt.value = when (val fix = locator.locate()) {
+                is HomeFix.Found -> {
+                    repository.setHome(fix.place)
+                    _messages.emit("Lokasi rumah disimpan.")
+                    null
+                }
+                HomeFix.LocationOff -> HomeStep.LOCATION_OFF
+                HomeFix.NotFound -> HomeStep.NOT_FOUND
+            }
+        }
+    }
 
     /** Called whenever the user comes back to the app, usually from a permission screen. */
     fun refresh() {
